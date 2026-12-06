@@ -1,6 +1,22 @@
 [
-  { "name": "1-survey.jpg", "query": "?shot=play&seed=7", "note": "the cover: under way, scan report up, compass and chart" },
-  { "name": "2-chart.jpg", "query": "?shot=start&seed=7", "note": "the launch screen and its flight controls" },
-  { "name": "3-finds.jpg", "query": "?shot=end&seed=7", "note": "the shift report: every site, the rating, the totals" },
-  { "name": "4-scan.jpg", "query": "?shot=scan&seed=11", "note": "a scan part through: the ring on the site and the scan panel" }
+  {
+    "name": "1-survey.jpg",
+    "query": "?shot=play&seed=7",
+    "note": "the cover: behind a survey interceptor under way, guns live, a drone locked and the panel view up"
+  },
+  {
+    "name": "2-chart.jpg",
+    "query": "?shot=start&seed=7",
+    "note": "the launch screen: what the patrol is and which hand does what"
+  },
+  {
+    "name": "3-finds.jpg",
+    "query": "?shot=end&seed=7",
+    "note": "the shift report: every site, its finding, and the rating for the patrol"
+  },
+  {
+    "name": "4-scan.jpg",
+    "query": "?shot=scan&seed=11",
+    "note": "a scan part through: the beam on the site, the progress ring and the data tally"
+  }
 ]

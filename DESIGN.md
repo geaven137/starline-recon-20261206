@@ -19,3 +19,31 @@ References above are cited in the research notes behind this build: Elite Danger
 its scanning guides; No Man's Sky store page, exploring wiki and independent guides; Kerbal Space
 Program's store page and reviews; Hardspace: Shipbreaker's store page, Metacritic page and reviews;
 Space Engineers' store page and official site.
+
+## The third-person turn
+
+The patrol is flown from behind the ship rather than from above it, because the fight is the part a
+player watches: the camera sits low behind the interceptor and the whole system turns around it, so
+the nose always points up the screen and the battle happens in the space above the ship. The camera
+is three canvas calls — translate to the anchor, rotate by minus the heading minus a quarter turn,
+then translate by minus the ship's position — and everything in the plane of the system is drawn
+inside that transform, while labels, the sight and the panels are drawn after it, in screen space,
+so text never lands sideways.
+
+What that buys, in the terms of the references above: the scan report card and the plan-view radar
+stay legible the way Elite Dangerous wants its instruments to stay legible; the waypoint chevrons to
+each uncharted site and the one rare world keep No Man's Sky's pull outward; the consumables are
+Space Engineers' — fuel for the throttle, cannon heat for the trigger, shield and hull for the
+drones' fire; and the closing report is Hardspace: Shipbreaker's shift card, now rating a patrol that
+also had to shoot.
+
+The guns are the new loop: two wingtip cannons that alternate, fire along the nose plus the sight's
+offset, cost heat on every shot and hold you at 100 until they cool, so a long burst is a decision.
+Six scavenger drones hold a standoff, slide across your nose and shoot back; their bolts, your bolts
+and the shield shimmer are all painter effects over the same deterministic simulation, and nothing
+about them is borrowed art — the interceptor, the drones, the palette, the names and the findings are
+this game's own.
+
+The simulation still reads no clock and no unseeded random: a step takes its dt and its commands
+from the caller, so one seed plus one script of commands gives the same system and the same fight,
+which is what makes the four screenshot scenes exactly reproducible.

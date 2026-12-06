@@ -1,9 +1,10 @@
 // The page's own loop: it fits the 960 x 600 view to the window, reads the keyboard and the mouse,
-// steps the simulation at a fixed rate, and paints a frame. Loaded with ?shot=start|play|end it
-// stages one of the screenshot scenes instead and draws that one frame, so shots repeat exactly.
-import { VIEW, MAP, STEP, SHOT_START_SECONDS, SHOT_PLAY_SECONDS, SHOT_END_LIMIT_SECONDS } from './config.js';
+// steps the simulation at a fixed rate, and paints a frame. Loaded with ?shot=start|play|scan|end
+// it stages one of the screenshot scenes instead and draws that one frame, so shots repeat exactly.
+import { VIEW, STEP, SHOT_END_LIMIT_SECONDS } from './config.js';
 import { createWorld } from './world.js';
 import { createRenderer } from './render.js';
+import { createInput, autopilot } from './flight.js';
 
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
@@ -14,7 +15,8 @@ const seed = Number.parseInt(params.get('seed') ?? '7', 10) || 7;
 
 const world = createWorld(seed);
 const renderer = createRenderer(seed);
-const input = { ax: 0, ay: 0, scan: false, waypoint: null };
+const input = createInput();
+const pointer = { x: VIEW.width / 2, y: VIEW.height * 0.6, down: false, moved: false };
 let screen = 'title';
 let offsetX = 0;
 let offsetY = 0;
@@ -31,117 +33,91 @@ function fit() {
   offsetY = (canvas.height - VIEW.height * scale) / 2;
 }
 
-function camera(state) {
-  return {
-    x: Math.max(0, Math.min(MAP.width - VIEW.width, state.ship.x - VIEW.width / 2)),
-    y: Math.max(0, Math.min(MAP.height - VIEW.height, state.ship.y - VIEW.height / 2)),
-  };
-}
-
 function paint() {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.fillStyle = '#05070f';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.setTransform(scale, 0, 0, scale, offsetX, offsetY);
-  renderer.draw(ctx, world.state, screen);
+  renderer.draw(ctx, world.state, screen, { input, pointer });
   window.__shotReady = true;
   document.title = `Starline Recon — ${screen}`;
-  statusLine.textContent = `Starline Recon, ${screen}. Data ${world.state.data} of 60, fuel ${Math.round(world.state.fuel)} percent, hull ${Math.round(world.state.hull)} percent, ${world.state.sites.filter((site) => site.surveyed).length} of ${world.state.sites.length} sites surveyed.`;
+  const state = world.state;
+  const surveyed = state.sites.filter((site) => site.surveyed).length;
+  statusLine.textContent = `Starline Recon, ${screen}. Data ${state.data}, scrap ${state.scrap}, ${state.kills} drones down, `
+    + `${surveyed} of ${state.sites.length} sites surveyed, shield ${Math.round(state.shield)} percent, `
+    + `hull ${Math.round(state.hull)} percent, fuel ${Math.round(state.fuel)} percent.`;
 }
 
-/** Point the ship at the nearest site it has not scanned, and scan the moment it is in range. */
-function autopilot(seconds, stopWhenDone) {
-  const dt = STEP;
-  for (let index = 0; index < seconds / dt; index += 1) {
-    const state = world.state;
-    if (state.over || (stopWhenDone && state.done)) break;
-    let target = null;
-    let best = Infinity;
-    for (const site of state.sites) {
-      if (site.surveyed) continue;
-      const distance = Math.hypot(site.x - state.ship.x, site.y - state.ship.y);
-      if (distance < best) {
-        best = distance;
-        target = site;
-      }
-    }
-    input.ax = 0;
-    input.ay = 0;
-    input.waypoint = target ? { x: target.x, y: target.y } : null;
-    input.scan = target !== null && best <= 52 + target.radius;
-    world.step(dt, input);
-  }
-}
-
-function stageShot(name) {
-  world.reset();
-  input.ax = 0;
-  input.ay = 0;
-  input.scan = false;
-  input.waypoint = null;
+/** Fly the staged scene with the autopilot, so every run of one seed gives the same frame. */
+function stage(name) {
+  const ticks = (seconds) => Math.round(seconds / STEP);
   if (name === 'play') {
-    autopilot(SHOT_PLAY_SECONDS, false);
+    for (let index = 0; index < ticks(18); index += 1) {
+      autopilot(world.state, input, 'survey');
+      world.step(STEP, input);
+    }
+    for (let index = 0; index < ticks(9); index += 1) {
+      autopilot(world.state, input, 'hunt');
+      world.step(STEP, input);
+    }
+    // one last tick with the throttle and the guns live, so the frame shows the plume and the flash
+    input.thrust = 1;
+    input.brake = 0;
+    input.fire = true;
+    world.step(STEP, input);
     return 'play';
   }
   if (name === 'scan') {
-    // Fly until the ship is alongside a site and the scan is part through, so a screenshot can
-    // show the scan itself: the progress ring on the site, the bar in the scan panel and a ripple.
-    const dt = STEP;
-    for (let index = 0; index < 240 / dt; index += 1) {
-      let target = null;
-      let best = Infinity;
-      for (const site of world.state.sites) {
-        if (site.surveyed) continue;
-        const distance = Math.hypot(site.x - world.state.ship.x, site.y - world.state.ship.y);
-        if (distance < best) {
-          best = distance;
-          target = site;
-        }
-      }
-      input.ax = 0;
-      input.ay = 0;
-      input.waypoint = target ? { x: target.x, y: target.y } : null;
-      input.scan = target !== null && best <= 52 + target.radius;
-      world.step(dt, input);
-      if (world.state.scanning && target.progress > 0.3) break;
+    for (let index = 0; index < ticks(240); index += 1) {
+      autopilot(world.state, input, 'survey');
+      world.step(STEP, input);
+      const target = world.state.surveyTarget;
+      if (world.state.scanning && target && target.progress > 0.34) break;
     }
     return 'play';
   }
-  if (name === 'end') {
-    autopilot(SHOT_END_LIMIT_SECONDS, true);
-    return 'end';
+  if (name !== 'play' && name !== 'scan' && name !== 'end') {
+    // the launch screen drifts toward the nearest site, so its backdrop has somewhere to look
+    for (let index = 0; index < ticks(6); index += 1) {
+      autopilot(world.state, input, 'survey');
+      world.step(STEP, input);
+    }
+    return 'title';
   }
-  for (let index = 0; index < SHOT_START_SECONDS / STEP; index += 1) {
-    input.ay = -0.35;
-    input.ax = 0.25;
-    world.step(STEP, input);
+  if (name === 'end') {
+    for (let index = 0; index < ticks(SHOT_END_LIMIT_SECONDS); index += 1) {
+      autopilot(world.state, input, 'survey');
+      world.step(STEP, input);
+      if (world.state.done || world.state.over) break;
+    }
+    return 'end';
   }
   return 'title';
 }
 
-const KEY_THRUST = new Map([
-  ['KeyW', [0, -1]], ['ArrowUp', [0, -1]],
-  ['KeyS', [0, 1]], ['ArrowDown', [0, 1]],
-  ['KeyA', [-1, 0]], ['ArrowLeft', [-1, 0]],
-  ['KeyD', [1, 0]], ['ArrowRight', [1, 0]],
-]);
+/** The keyboard: W and S run the throttle, A and D turn, E scans, space or the mouse fires. */
 const held = new Set();
 
 function readKeys() {
-  input.ax = 0;
-  input.ay = 0;
-  for (const code of held) {
-    const pair = KEY_THRUST.get(code);
-    if (pair) {
-      input.ax += pair[0];
-      input.ay += pair[1];
-    }
+  if (screen !== 'play') {
+    input.turn = 0;
+    input.thrust = 0;
+    input.brake = 0;
+    input.scan = false;
+    input.fire = false;
+    return;
   }
-  input.scan = held.has('KeyE') || held.has('Space');
+  input.turn = (held.has('KeyA') || held.has('ArrowLeft') ? -1 : 0) + (held.has('KeyD') || held.has('ArrowRight') ? 1 : 0);
+  input.thrust = (held.has('KeyW') || held.has('ArrowUp')) ? 1 : 0;
+  input.brake = (held.has('KeyS') || held.has('ArrowDown')) ? 1 : 0;
+  input.scan = held.has('KeyE');
+  input.fire = pointer.down || held.has('Space');
+  input.aim = pointer.moved ? Math.max(-0.42, Math.min(0.42, ((pointer.x - VIEW.width / 2) / (VIEW.width / 2)) * 0.42)) : 0;
 }
 
 window.addEventListener('keydown', (event) => {
-  if (KEY_THRUST.has(event.code) || event.code === 'Space' || event.code === 'KeyE') {
+  const codes = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'KeyE', 'Space'];
+  if (codes.includes(event.code)) {
     held.add(event.code);
     readKeys();
     event.preventDefault();
@@ -149,12 +125,13 @@ window.addEventListener('keydown', (event) => {
   if (event.code === 'Enter' && screen === 'title') {
     screen = 'play';
     world.reset();
+    readKeys();
     paint();
   }
   if (event.code === 'KeyR') {
     world.reset();
     screen = 'play';
-    input.waypoint = null;
+    readKeys();
     paint();
   }
 });
@@ -164,14 +141,27 @@ window.addEventListener('keyup', (event) => {
 });
 canvas.addEventListener('pointerdown', (event) => {
   const rect = canvas.getBoundingClientRect();
-  const logicalX = (event.clientX * (canvas.width / rect.width) - offsetX) / scale;
-  const logicalY = (event.clientY * (canvas.height / rect.height) - offsetY) / scale;
-  const cam = camera(world.state);
-  input.waypoint = { x: logicalX + cam.x, y: logicalY + cam.y };
-  if (screen === 'title') screen = 'play';
+  pointer.x = (event.clientX * (canvas.width / rect.width) - offsetX) / scale;
+  pointer.y = (event.clientY * (canvas.height / rect.height) - offsetY) / scale;
+  pointer.down = true;
+  pointer.moved = true;
+  if (screen === 'title') {
+    screen = 'play';
+    world.reset();
+  }
+  readKeys();
   paint();
 });
-
+canvas.addEventListener('pointermove', (event) => {
+  const rect = canvas.getBoundingClientRect();
+  pointer.x = (event.clientX * (canvas.width / rect.width) - offsetX) / scale;
+  pointer.y = (event.clientY * (canvas.height / rect.height) - offsetY) / scale;
+  pointer.moved = true;
+});
+window.addEventListener('pointerup', () => {
+  pointer.down = false;
+  readKeys();
+});
 window.addEventListener('resize', () => {
   fit();
   if (!shotName) paint();
@@ -179,7 +169,7 @@ window.addEventListener('resize', () => {
 
 fit();
 if (shotName) {
-  screen = stageShot(shotName);
+  screen = stage(shotName);
   paint();
 } else {
   screen = 'title';
