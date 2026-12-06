@@ -2,7 +2,7 @@
 // the way, and the data, fuel and log the player collects. It never reads the clock: a step takes
 // its dt from the caller, so one seed plus one script of commands always gives the same system.
 import { createRandom } from './random.js';
-import { MAP, SHIP, SURVEY, START, SITE_COUNT, ROCK_COUNT, LOG_MAX } from './config.js';
+import { MAP, SHIP, SURVEY, START, SITE_COUNT, ROCK_COUNT, LOG_MAX, STORM_COUNT, TRAIL_MAX } from './config.js';
 
 const SITE_NAMES = [
   'Vela Drift', 'Cinder Reach', 'Kepler Well', 'Halo Rift', 'Thalassa Shelf', 'Icarus Fold',
@@ -48,6 +48,7 @@ const pick = (random, list) => list[Math.min(list.length - 1, (random() * list.l
 /** A fresh, seeded system: eight sites, rocks between them, one ship at the outer beacon. */
 function build(seed) {
   const random = createRandom(seed);
+  const rareIndex = (random() * SITE_COUNT) | 0;
   const sites = [];
   for (let index = 0; index < SITE_COUNT; index += 1) {
     const kind = KINDS[(random() * KINDS.length) | 0];
@@ -58,7 +59,8 @@ function build(seed) {
       y = 140 + random() * (MAP.height - 280);
       if (sites.every((site) => Math.hypot(site.x - x, site.y - y) > 340)) break;
     }
-    const radius = 18 + random() * 16;
+    const rare = index === rareIndex;
+    const radius = (rare ? 24 : 18) + random() * (rare ? 12 : 16);
     sites.push({
       name: SITE_NAMES[index % SITE_NAMES.length],
       kind: kind.kind,
@@ -66,11 +68,25 @@ function build(seed) {
       ring: kind.ring,
       yield: kind.yield,
       fuel: kind.fuel,
-      finding: pick(random, FINDINGS[kind.kind]),
+      rare,
+      finding: rare
+        ? pick(random, ['a warm world with shallow seas and green air', 'a ringed garden world, no ice at all', 'a bright world whose storms spark in the dark'])
+        : pick(random, FINDINGS[kind.kind]),
       surveyed: false,
       progress: 0,
       phase: random() * Math.PI * 2,
     });
+  }
+  const storms = [];
+  for (let index = 0; index < STORM_COUNT; index += 1) {
+    let x = 200;
+    let y = 200;
+    for (let attempt = 0; attempt < 40; attempt += 1) {
+      x = 220 + random() * (MAP.width - 440);
+      y = 220 + random() * (MAP.height - 440);
+      if (sites.every((site) => Math.hypot(site.x - x, site.y - y) > 210)) break;
+    }
+    storms.push({ x, y, r: 150 + random() * 80, phase: random() * Math.PI * 2, spin: (random() < 0.5 ? -1 : 1) * (0.1 + random() * 0.2) });
   }
   const rocks = [];
   for (let index = 0; index < ROCK_COUNT; index += 1) {
@@ -84,7 +100,7 @@ function build(seed) {
       shape: Array.from({ length: 7 }, () => 0.72 + random() * 0.5),
     });
   }
-  return { sites, rocks };
+  return { sites, rocks, storms };
 }
 
 export function createWorld(seed) {
@@ -97,6 +113,10 @@ export function createWorld(seed) {
     data: 0,
     sites: [],
     rocks: [],
+    storms: [],
+    trail: [],
+    ripples: [],
+    stormWarning: -99,
     log: [],
     waypoint: null,
     scanning: false,
@@ -105,12 +125,18 @@ export function createWorld(seed) {
     over: false,
     done: false,
     scanned: 0,
+    lastFind: null,
+    rareFound: 0,
   };
 
   function reset() {
     const built = build(seed);
     state.sites = built.sites;
     state.rocks = built.rocks;
+    state.storms = built.storms;
+    state.trail = [];
+    state.ripples = [];
+    state.stormWarning = -99;
     state.time = 0;
     state.ship = { x: MAP.width / 2, y: MAP.height - 90, vx: 0, vy: 0, angle: -Math.PI / 2, thrusting: false };
     state.fuel = START.fuel;
@@ -124,6 +150,8 @@ export function createWorld(seed) {
     state.over = false;
     state.done = false;
     state.scanned = 0;
+    state.lastFind = null;
+    state.rareFound = 0;
     note('mission clock started, eight sites charted');
   }
 
@@ -219,6 +247,36 @@ export function createWorld(seed) {
       }
     }
 
+    let inStorm = false;
+    for (const storm of state.storms) {
+      storm.phase += storm.spin * dt;
+      const distance = Math.hypot(storm.x - ship.x, storm.y - ship.y);
+      if (distance < storm.r) {
+        inStorm = true;
+        const bite = 1 - distance / storm.r;
+        state.fuel = Math.max(4, state.fuel - (0.8 + 1.6 * bite) * dt);
+        ship.vx -= ship.vx * 1.6 * bite * dt;
+        ship.vy -= ship.vy * 1.6 * bite * dt;
+      }
+    }
+    if (inStorm && state.time - state.stormWarning > 4) {
+      state.stormWarning = state.time;
+      note('ion storm, instruments jittering, fuel bleeding');
+    }
+    if (burning) {
+      state.trail.push({ x: ship.x - Math.cos(ship.angle) * 10, y: ship.y - Math.sin(ship.angle) * 10, life: 0.9, size: 2 + (state.trail.length % 3) * 0.5 });
+      state.trail.push({ x: ship.x - Math.cos(ship.angle) * 14, y: ship.y - Math.sin(ship.angle) * 14, life: 0.6, size: 1.4 });
+      while (state.trail.length > TRAIL_MAX) state.trail.shift();
+    }
+    for (let index = state.trail.length - 1; index >= 0; index -= 1) {
+      state.trail[index].life -= dt / 0.9;
+      if (state.trail[index].life <= 0) state.trail.splice(index, 1);
+    }
+    for (let index = state.ripples.length - 1; index >= 0; index -= 1) {
+      state.ripples[index].t += dt / 0.9;
+      if (state.ripples[index].t >= 1) state.ripples.splice(index, 1);
+    }
+
     const near = nearestSite();
     let target = null;
     if (near.site && near.distance <= SURVEY.range + near.site.radius) target = near.site;
@@ -233,11 +291,14 @@ export function createWorld(seed) {
         state.scanned += 1;
         state.data += target.yield;
         if (target.fuel > 0) {
-          state.fuel = Math.min(START.fuel, state.fuel + target.fuel);
+          state.fuel = Math.min(START.fuel, state.fuel + target.fuel + 12);
           note(`${target.name} surveyed, +${target.yield} data, +${target.fuel} fuel`);
         } else {
           note(`${target.name} surveyed, +${target.yield} data`);
         }
+        state.ripples.push({ x: target.x, y: target.y, t: 0 });
+        if (target.rare) state.rareFound += 1;
+        state.lastFind = { name: target.name, kind: target.kind, yield: target.yield, fuel: target.fuel, finding: target.finding, rare: target.rare, t: state.time, left: Math.max(0, state.sites.length - state.scanned) };
         note(`${target.name}: ${target.finding}`);
         if (state.scanned >= state.sites.length) {
           state.done = true;

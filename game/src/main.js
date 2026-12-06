@@ -83,6 +83,30 @@ function stageShot(name) {
     autopilot(SHOT_PLAY_SECONDS, false);
     return 'play';
   }
+  if (name === 'scan') {
+    // Fly until the ship is alongside a site and the scan is part through, so a screenshot can
+    // show the scan itself: the progress ring on the site, the bar in the scan panel and a ripple.
+    const dt = STEP;
+    for (let index = 0; index < 240 / dt; index += 1) {
+      let target = null;
+      let best = Infinity;
+      for (const site of world.state.sites) {
+        if (site.surveyed) continue;
+        const distance = Math.hypot(site.x - world.state.ship.x, site.y - world.state.ship.y);
+        if (distance < best) {
+          best = distance;
+          target = site;
+        }
+      }
+      input.ax = 0;
+      input.ay = 0;
+      input.waypoint = target ? { x: target.x, y: target.y } : null;
+      input.scan = target !== null && best <= 52 + target.radius;
+      world.step(dt, input);
+      if (world.state.scanning && target.progress > 0.3) break;
+    }
+    return 'play';
+  }
   if (name === 'end') {
     autopilot(SHOT_END_LIMIT_SECONDS, true);
     return 'end';
